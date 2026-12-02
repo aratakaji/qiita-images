@@ -2,9 +2,11 @@ name: Sync images
 
 # Copies images that were merged into the main branch of the private article
 # repository. Nothing else can add files here: no agent has write access.
+# The article repository starts this workflow when something is merged there.
+# The hourly schedule is only a fallback.
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
