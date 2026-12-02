@@ -1,0 +1,58 @@
+name: Sync images
+
+# Copies images that were merged into the main branch of the private article
+# repository. Nothing else can add files here: no agent has write access.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-images
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch images from the private main branch
+        env:
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/source_key"
+          install -m 600 /dev/null "$key"
+          printf '%s\n' "$SOURCE_DEPLOY_KEY" > "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone --quiet --depth 1 --branch main --filter=blob:none --sparse \
+            git@github.com:aratakaji/qiita.git "$RUNNER_TEMP/source"
+          git -C "$RUNNER_TEMP/source" sparse-checkout set images
+          rm -f "$key"
+
+      - name: Copy new image files
+        run: python3 scripts/sync_images.py "$RUNNER_TEMP/source/images" .
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no new images"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "chore: 記事リポジトリの main から画像を同期"
+          git push --quiet
+
+      - name: Keep the schedule alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/sync.yml/enable"
